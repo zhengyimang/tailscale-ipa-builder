@@ -1,4 +1,4 @@
-name: Build and export MobileApp.ipa for AltStore
+name: Build unsigned MobileApp.ipa (TrollStore)
 
 on:
   workflow_dispatch:
@@ -6,74 +6,34 @@ on:
 jobs:
   build:
     runs-on: macos-latest
-
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_15.2.app/Contents/Developer
-
     steps:
-    - name: Checkout code
-      uses: actions/checkout@v4
-
+    - uses: actions/checkout@v4
     - name: Install XcodeGen
       run: brew install xcodegen
-
-    - name: Generate .xcodeproj
+    - name: Generate project
+      run: cd iosApp/MobileApp && xcodegen
+    - name: Build (unsigned)
       run: |
         cd iosApp/MobileApp
-        xcodegen
-
-    - name: Set up signing (free Apple ID via AltStore)
-      run: |
-        mkdir -p ~/certs
-        security create-keychain -p "" build.keychain
-        security default-keychain -s build.keychain
-        security unlock-keychain -p "" build.keychain
-        security set-keychain-settings -t 3600 -u build.keychain
-        # Optional: Add pre-downloaded signing certificate if needed
-        echo "🔒 Warning: You must pre-provide a provisioning profile & signing identity unless using Xcode-managed signing"
-
-    - name: Build and archive app
-      run: |
-        cd iosApp/MobileApp
-        xcodebuild clean -project MobileApp.xcodeproj -scheme MobileApp -configuration Release
         xcodebuild archive \
           -project MobileApp.xcodeproj \
           -scheme MobileApp \
           -sdk iphoneos \
           -configuration Release \
           -archivePath ./build/MobileApp.xcarchive \
-          CODE_SIGN_STYLE=Automatic
-
-    - name: Export .ipa (for AltStore)
+          CODE_SIGNING_ALLOWED=NO \
+          CODE_SIGNING_REQUIRED=NO \
+          CODE_SIGN_IDENTITY=- \
+          EXPANDED_CODE_SIGN_IDENTITY=- \
+          ONLY_ACTIVE_ARCH=NO
+    - name: Package IPA
       run: |
-        cd iosApp/MobileApp
-        cat > exportOptions.plist <<EOF
-        <?xml version="1.0" encoding="UTF-8"?>
-        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-        <plist version="1.0">
-        <dict>
-          <key>method</key>
-          <string>development</string>
-          <key>signingStyle</key>
-          <string>automatic</string>
-          <key>compileBitcode</key>
-          <false/>
-          <key>destination</key>
-          <string>export</string>
-          <key>stripSwiftSymbols</key>
-          <true/>
-          <!-- No team ID provided for AltStore auto-signing -->
-        </dict>
-        </plist>
-        EOF
-
-        xcodebuild -exportArchive \
-          -archivePath ./build/MobileApp.xcarchive \
-          -exportOptionsPlist exportOptions.plist \
-          -exportPath ./build
-
-    - name: Upload .ipa as artifact
+        cd iosApp/MobileApp/build
+        mkdir -p Payload
+        cp -R MobileApp.xcarchive/Products/Applications/*.app Payload/
+        zip -qry MobileApp-unsigned.ipa Payload
+    - name: Upload
       uses: actions/upload-artifact@v4
       with:
-        name: MobileApp-AltStore
-        path: iosApp/MobileApp/build/*.ipa
+        name: MobileApp-unsigned-ipa
+        path: iosApp/MobileApp/build/MobileApp-unsigned.ipa
